@@ -1,0 +1,17 @@
+[Unit]
+Description=Intel managed GPU test - Leave unconfirmed Intel panel test via a clean reboot
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionKernelCommandLine=mbp113.direct=1
+ConditionKernelCommandLine=mbp113.managed=1
+ConditionKernelCommandLine=systemd.unit=mbp113-managed.target
+ConditionPathExists=!/run/mbp113-direct.ok
+ConditionPathExists=!/run/mbp113-managed-return.requested
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/test ! -e /run/mbp113-direct.ok
+ExecCondition=/usr/bin/sh -c 'for f in /run/systemd/sessions/*; do if [ -e "$$f" ]; then exit 1; fi; done; exit 0'
+ExecStart=/usr/bin/touch /run/mbp113-managed-return.requested
+ExecStart=/usr/bin/systemctl --no-block reboot

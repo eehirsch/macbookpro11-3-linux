@@ -1,0 +1,91 @@
+--- a/mbp113_gmux.c
++++ b/mbp113_gmux.c
+@@ -64,6 +64,7 @@
+ 	struct mutex index_lock;
+ 
+ 	struct backlight_device *bdev;
++	struct pci_dev *panel_gpu;
+ 
+ 	/* switcheroo data */
+ 	acpi_handle dhandle;
+@@ -777,6 +778,8 @@
+ 	return to_pci_dev(dev)->is_thunderbolt;
+ }
+ 
++#include "direct.h"
++
+ static int gmux_probe(struct pnp_dev *pnp, const struct pnp_device_id *id)
+ {
+ 	struct apple_gmux_data *gmux_data;
+@@ -784,6 +787,7 @@
+ 	struct backlight_properties props;
+ 	struct backlight_device *bdev = NULL;
+ 	u8 ver_major, ver_minor, ver_release;
++	struct pci_dev *igpu;
+ 	bool register_bdev = true;
+ 	int ret = -ENXIO;
+ 	acpi_status status;
+@@ -791,10 +795,10 @@
+ 	enum apple_gmux_type type;
+ 	u32 version;
+ 
+-	if (apple_gmux_data)
++	if (!trial_board() || apple_gmux_data)
+ 		return -EBUSY;
+ 
+-	if (!apple_gmux_detect(pnp, &type)) {
++	if (!apple_gmux_detect(pnp, &type) || type != APPLE_GMUX_TYPE_INDEXED) {
+ 		pr_info("gmux device not present\n");
+ 		return -ENODEV;
+ 	}
+@@ -937,8 +941,7 @@
+ 	 */
+ 	gmux_data->external_switchable =
+ 		!bus_for_each_dev(&pci_bus_type, NULL, NULL, is_thunderbolt);
+-	if (!gmux_data->external_switchable)
+-		gmux_write8(gmux_data, GMUX_PORT_SWITCH_EXTERNAL, 3);
++	/* Preserve the firmware external routing during this test. */
+ 
+ 	apple_gmux_data = gmux_data;
+ 	init_completion(&gmux_data->powerchange_done);
+@@ -959,6 +962,25 @@
+ 		goto err_register_handler;
+ 	}
+ 
++	/*
++	 * Intel Direct only. Keep both callbacks in their normal PM phase.
++	 * Finish switching the panel before i915 restores its display state.
++	 * The inverse suspend order lets i915 finish before GMUX suspends.
++	 * No runtime-PM coupling or driver binding changes.
++	 */
++	igpu = pci_get_domain_bus_and_slot(0, 0, PCI_DEVFN(2, 0));
++	if (!igpu || igpu->vendor != PCI_VENDOR_ID_INTEL || igpu->device != 0x0d26 ||
++	    !device_link_add(&igpu->dev, &pnp->dev, DL_FLAG_STATELESS)) {
++		pci_dev_put(igpu);
++		pr_err("Missing Intel-GMUX ordering link, skipping panel handoff\n");
++		ret = -ENODEV;
++		vga_switcheroo_unregister_handler();
++		goto err_register_handler;
++	}
++	gmux_data->panel_gpu = igpu;
++	pr_info("Intel Direct: GMUX ordered before Intel display resume\n");
++
++	trial_panel(gmux_data, ver_major, ver_minor, ver_release);
+ 	gmux_init_debugfs(gmux_data);
+ 	return 0;
+ 
+@@ -991,6 +1013,8 @@
+ {
+ 	struct apple_gmux_data *gmux_data = pnp_get_drvdata(pnp);
+ 
++	device_link_remove(&gmux_data->panel_gpu->dev, &pnp->dev);
++	pci_dev_put(gmux_data->panel_gpu);
+ 	gmux_fini_debugfs(gmux_data);
+ 	vga_switcheroo_unregister_handler();
+ 	gmux_disable_interrupts(gmux_data);
+@@ -1036,4 +1060,4 @@
+ MODULE_AUTHOR("Seth Forshee <seth.forshee@canonical.com>");
+ MODULE_DESCRIPTION("Apple Gmux Driver");
+ MODULE_LICENSE("GPL");
+-MODULE_DEVICE_TABLE(pnp, gmux_device_ids);
++/* Manual insertion only. */

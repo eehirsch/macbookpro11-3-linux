@@ -1,0 +1,8 @@
+[Unit]
+Description=Intel managed GPU test - MacBookPro11,3 pre-login Intel panel check
+Requires=basic.target mbp113-managed-return.timer
+After=basic.target mbp113-managed-return.timer
+Wants=mbp113-managed.service
+ConditionKernelCommandLine=mbp113.direct=1
+ConditionKernelCommandLine=mbp113.managed=1
+ConditionKernelCommandLine=systemd.unit=mbp113-managed.target

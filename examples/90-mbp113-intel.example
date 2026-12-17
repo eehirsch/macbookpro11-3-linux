@@ -1,0 +1,8 @@
+# The trial service writes only validated card paths, cleared at reboot.
+if [ -r /run/mbp113-intel.cards ]; then
+    IFS= read -r mbp113_cards < /run/mbp113-intel.cards
+    if [ -c "${mbp113_cards%%:*}" ] && [ -c "${mbp113_cards##*:}" ]; then
+        export AQ_DRM_DEVICES="$mbp113_cards"
+    fi
+    unset mbp113_cards
+fi

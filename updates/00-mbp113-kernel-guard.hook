@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = linux-omarchy
+
+[Action]
+Description = MacBookPro11,3 kernel change paused. See updates/README.md before retrying.
+When = PreTransaction
+Exec = /usr/local/lib/mbp113-managed/kernel-guard
+AbortOnFail

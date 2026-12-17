@@ -1,0 +1,156 @@
+#!/usr/bin/python3 -IB
+"""Preview repository updates for the tested MacBookPro11,3 configuration. No installation."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+TESTED = '7.3.6-17-omarchy'
+GUARD_SHA256 = 'a19b3c5a97c7960fdd15df4fa90cc2156d48c865bca78de192269a82227f453d'
+ROOT = Path('/')
+HOME = Path.home()
+RULES = [
+    ('Kernel and drivers', r'linux(?:$|-)|dkms|.*-dkms$|broadcom-|facetimehd|intel-ucode|kmod$'),
+    ('Startup and recovery', r'limine|mkinitcpio|systemd-(?:boot|ukify)|omarchy-boot|cryptsetup|btrfs-progs|snapper|grub|dracut|efibootmgr'),
+    ('Graphics and desktop', r'(?:lib32-)?(?:mesa|vulkan|libdrm|nvidia|libglvnd|libva|llvm|wayland)|hypr|aquamarine|uwsm|xf86-video|intel-media|nouveau'),
+    ('Sleep and system settings', r'systemd|omarchy(?:$|-settings|-power|-dev)|python(?:$|-gobject)|upower|polkit|power-profiles-daemon|acpid|thermald|networkmanager|libinput'),
+]
+
+
+def category(name):
+    return next((title for title, pattern in RULES if re.match(pattern, name)), 'Other packages')
+
+
+def run(*cmd, env=None):
+    return subprocess.run(cmd, env=dict(os.environ, LC_ALL='C', **(env or {})),
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=150)
+
+
+def updates():
+    # checkupdates creates a local-package link and refreshes only this private copy.
+    with tempfile.TemporaryDirectory(prefix='mbp113-updates-', dir='/tmp') as db:
+        result = run('/usr/bin/checkupdates', '--nocolor', env={'CHECKUPDATES_DB': db})
+        if result.returncode not in (0, 2) or bool(result.stdout.strip()) != (result.returncode == 0):
+            raise ValueError('Could not refresh the package list. Check the connection and try again.')
+        if not (Path(db)/'local').is_dir() or not any((Path(db)/'sync').glob('*.db')):
+            raise ValueError('The temporary package list is incomplete.')
+        plan = run('/usr/bin/pacman', '-Sup', '--print-format', '%n %v', '--dbpath', db,
+                   '--logfile', '/dev/null', '--color', 'never', '--noconfirm')
+        if plan.returncode:
+            raise ValueError('The full update preview failed. Review package conflicts or unavailable downloads.')
+        names = set()
+        for row in plan.stdout.splitlines():
+            if not row.strip():
+                continue
+            parts = row.split()
+            if len(parts) != 2 or not re.fullmatch(r'[A-Za-z0-9@_+.-]+', parts[0]):
+                raise ValueError('The package preview returned an unfamiliar format.')
+            names.add(parts[0])
+        direct = {line.split()[0] for line in result.stdout.splitlines() if line.strip()}
+        if direct - names:
+            raise ValueError('The two package previews disagree. Review held or replaced packages.')
+        return names, plan.stderr.strip()
+
+
+def migrations():
+    result = run('/usr/bin/omarchy-migrate', '--pending')
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
+        return []
+    if result.returncode or not result.stdout.strip() or result.stderr.strip():
+        raise ValueError('Could not check pending Omarchy setup changes.')
+    return result.stdout.splitlines()
+
+
+def local_checks():
+    release = os.uname().release
+    tree = ROOT/'usr/lib/modules'/TESTED
+    issues = []
+    model = ROOT/'sys/class/dmi/id/product_name'
+    if not model.is_file() or model.read_text().strip() != 'MacBookPro11,3':
+        issues.append('This preview is specific to the tested MacBookPro11,3 setup.')
+    hook = ROOT/'etc/pacman.d/hooks/00-mbp113-kernel-guard.hook'
+    if not hook.is_file() or hashlib.sha256(hook.read_bytes()).hexdigest() != GUARD_SHA256:
+        issues.append('The kernel safeguard is missing, disabled or changed. See updates/README.md.')
+    if release != TESTED:
+        issues.append(f'Running kernel {release} differs from the tested {TESTED}.')
+    if not all((tree/p).is_file() for p in ('pkgbase','vmlinuz','modules.dep')) or (
+            tree/'pkgbase').read_text().strip() != 'linux-omarchy':
+        issues.append('The tested kernel or its driver files are missing.')
+    elif not all(any((tree/'kernel/drivers/gpu/drm'/drv).glob(drv+'.ko*'))
+                 for drv in ('i915', 'nouveau')):
+        issues.append('The tested Intel or NVIDIA graphics driver is missing.')
+    for drv in ('wl', 'facetimehd'):
+        if not any((tree/'updates/dkms').glob(drv+'.ko*')):
+            issues.append(f'The {drv} driver is missing for {TESTED}. Check dkms status.')
+    active = 'mbp113.managed=1' in (ROOT/'proc/cmdline').read_text().split()
+    files = {
+        ROOT/'etc/systemd/system/mbp113-managed.service': 'mbp113-managed/trial.py',
+        ROOT/'etc/systemd/system/mbp113-managed.target': 'mbp113-managed.service',
+        ROOT/'etc/systemd/system/mbp113-managed-return.timer': 'OnActiveSec=90s',
+        ROOT/'etc/systemd/system/mbp113-managed-return.service': 'mbp113-direct.ok',
+        ROOT/'etc/systemd/system-generators/mbp113-fast-wake': 'suspend.py prepare',
+        HOME/'.config/uwsm/env.d/90-mbp113-intel': 'AQ_DRM_DEVICES',
+    }
+    if active:
+        files[ROOT/'run/systemd/generator/systemd-suspend.service.d/05-mbp113-fast-wake.conf'] = 'suspend.py restore'
+        files[ROOT/'sys/module/mbp113_gmux/srcversion'] = 'B9E0CE5AEB8EC65A9B8A3CA'
+        if not (ROOT/'run/mbp113-direct.ok').is_file():
+            issues.append('Intel startup has not been confirmed.')
+    for path, token in files.items():
+        if not path.is_file() or token not in path.read_text():
+            issues.append(f'Check {path.name}. It is missing or has changed.')
+    print('Running kernel', release, '·', 'Intel S3' if active else 'another boot option')
+    return issues
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, epilog='Exit 0 for no flagged changes, 1 for an incomplete check, 2 for review.')
+    parser.add_argument('--all', action='store_true', help='also list other package names')
+    args = parser.parse_args(argv)
+    print('MacBook update preview  ·  No packages will be installed')
+    errors, flags = [], []
+    try:
+        flags.extend(local_checks())
+    except OSError:
+        errors.append('Could not read the kernel or MacBook settings.')
+    try:
+        pending = migrations()
+        if pending:
+            flags.append(f'Omarchy has {len(pending)} pending setup changes. Run omarchy migrate --pending to list them.')
+    except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+        errors.append(str(error))
+    try:
+        names, warnings = updates()
+        if warnings:
+            flags.append('The package manager reported a warning. ' + warnings.splitlines()[0][:180])
+        print(f'{len(names)} repository packages in the update preview.')
+        for title, _ in RULES:
+            found = sorted(name for name in names if category(name) == title)
+            if found:
+                flags.append(title + '  ·  ' + ', '.join(found))
+        other = sorted(name for name in names if category(name) == 'Other packages')
+        if other:
+            print(f'Other apps and libraries  ·  {len(other)}', ', '.join(other) if args.all else '(use --all to list)')
+    except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+        errors.append(str(error))
+    for item in flags:
+        print('  •', item)
+    if errors:
+        print('Check incomplete. Resolve these issues and run the preview again.')
+        for error in errors:
+            print('  •', error)
+    elif not flags:
+        print('No changes flagged for this Mac. For a full update use omarchy update.')
+    if flags:
+        print('Review before updating. Keep linux-omarchy available for recovery.')
+        print('After a kernel change, verify the Intel display driver and sleep setup before using Intel S3.')
+    print('Use full updates only. This preview excludes AUR builds and migrations from future Omarchy releases.')
+    return 1 if errors else 2 if flags else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

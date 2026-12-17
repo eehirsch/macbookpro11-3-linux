@@ -1,0 +1,17 @@
+[Unit]
+Description=Intel managed GPU test - Check direct Intel display before starting the desktop
+ConditionKernelCommandLine=mbp113.direct=1
+ConditionKernelCommandLine=mbp113.managed=1
+ConditionKernelCommandLine=systemd.unit=mbp113-managed.target
+ConditionPathExists=!/run/mbp113-direct.attempted
+Wants=mbp113-managed-return.timer
+After=mbp113-managed-return.timer systemd-udev-trigger.service local-fs.target
+Before=systemd-user-sessions.service display-manager.service greetd.service getty@tty1.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=83s
+TimeoutStopSec=4s
+RemainAfterExit=yes
+UMask=0022
+ExecStart=/usr/bin/python3 -I -B -u /usr/local/lib/mbp113-managed/trial.py

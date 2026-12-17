@@ -1,0 +1,21 @@
+#!/usr/bin/sh
+# Generate suspend hooks only for the managed MacBook boot. Panel confirmation
+# happens after systemd starts, so the prepare hook checks it again at suspend.
+set -eu
+[ "$#" -ge 1 ] && [ -n "$1" ] || exit 1
+read -r cmdline < /proc/cmdline
+for option in mbp113.direct=1 mbp113.managed=1 systemd.unit=mbp113-managed.target; do
+    case " $cmdline " in
+        *" $option "*) ;;
+        *) exit 0 ;;
+    esac
+done
+dir="$1/systemd-suspend.service.d"
+/usr/bin/mkdir -p "$dir"
+cat > "$dir/05-mbp113-fast-wake.conf" <<'UNIT'
+[Service]
+ExecStartPre=/usr/bin/python3 -IBu /usr/local/lib/mbp113-managed/suspend.py prepare
+ExecStartPost=/usr/bin/python3 -IBu /usr/local/lib/mbp113-managed/suspend.py restore
+ExecStopPost=/usr/bin/python3 -IBu /usr/local/lib/mbp113-managed/suspend.py restore
+TimeoutStopSec=45s
+UNIT

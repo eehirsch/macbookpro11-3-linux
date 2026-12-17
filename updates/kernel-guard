@@ -1,0 +1,6 @@
+#!/usr/bin/sh
+# Invoked only by an ALPM pre-transaction hook. No reboot or package changes.
+echo 'MacBook Intel boot depends on a matching kernel, modules and custom GMUX driver.' >&2
+echo 'Review the kernel change promptly. See updates/README.md in the source tree.' >&2
+echo 'The transaction was stopped as a whole. Do not skip individual packages.' >&2
+exit 1

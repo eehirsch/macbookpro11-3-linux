@@ -1,0 +1,28 @@
+# Local build outputs
+__pycache__/
+*.py[cod]
+*.o
+*.ko*
+*.mod
+*.mod.c
+*.cmd
+Module.symvers
+modules.order
+build/
+.venv/
+# Machine-local evidence, identifiable data, firmware and recovery material
+private/
+local/
+*.efi
+*.img
+*.bin
+*.log
+*.jsonl
+*.tar
+*.tar.*
+*.zip
+*.edid
+*.pem
+.env*
+limine.conf
+*.bak

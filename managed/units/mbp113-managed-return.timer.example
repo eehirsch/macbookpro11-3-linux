@@ -1,0 +1,15 @@
+[Unit]
+Description=Intel managed GPU test - Intel panel check safety timeout before login
+DefaultDependencies=no
+After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionKernelCommandLine=mbp113.direct=1
+ConditionKernelCommandLine=mbp113.managed=1
+ConditionKernelCommandLine=systemd.unit=mbp113-managed.target
+ConditionPathExists=!/run/mbp113-direct.ok
+
+[Timer]
+OnActiveSec=90s
+AccuracySec=1s
+RemainAfterElapse=no
